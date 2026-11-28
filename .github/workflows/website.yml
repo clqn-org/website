@@ -1,0 +1,101 @@
+name: Website
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # Refresh published guides when the app repository changes.
+    - cron: '37 5 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      docs-sha: ${{ steps.docs.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: clqn-org/clqn
+          ref: main
+          path: clqn-source
+          sparse-checkout: docs
+          persist-credentials: false
+      - name: Record the docs revision
+        id: docs
+        run: echo "sha=$(git -C clqn-source rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build -- clqn-source/docs
+      - name: Save the built site
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: website
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    needs: build
+    if: github.repository == 'clqn-org/website' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: website-production
+      url: https://clqn.org/
+    concurrency:
+      group: clqn-website-production
+      queue: max
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: website
+          path: dist
+      - name: Check for superseded or unchanged content
+        id: deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DOCS_SHA: ${{ needs.build.outputs.docs-sha }}
+        run: |
+          site_head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          docs_head=$(gh api repos/clqn-org/clqn/git/ref/heads/main --jq .object.sha)
+          if [[ "$site_head" != "$GITHUB_SHA" || "$docs_head" != "$DOCS_SHA" ]]; then
+            echo "A newer website or documentation commit is on main." >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$GITHUB_EVENT_NAME" == schedule ]] && bash scripts/check-live.sh dist; then
+            echo "The generated site matches production." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v7
+        if: steps.deploy.outputs.needed == 'true'
+        with:
+          node-version: 22
+      - run: npm install --global vercel@64.7.0 --no-audit --no-fund
+        if: steps.deploy.outputs.needed == 'true'
+      - name: Deploy the built site
+        if: steps.deploy.outputs.needed == 'true'
+        working-directory: dist
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: team_4eYNBUF6m5N5f08gV6fyFTvm
+          VERCEL_PROJECT_ID: prj_nQHhgpFtSBG1jvhNtOUChN3X9vO6
+        run: |
+          : "${VERCEL_TOKEN:?Set VERCEL_TOKEN in the website-production GitHub environment}"
+          vercel deploy --prod --yes --token "$VERCEL_TOKEN"
+      - name: Verify the production files
+        if: steps.deploy.outputs.needed == 'true'
+        run: bash scripts/check-live.sh dist https://clqn.org 4
