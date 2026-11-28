@@ -1,0 +1,8 @@
+{
+  "name": "clqn-website",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.12.0" },
+  "scripts": { "build": "node build.mjs" },
+  "devDependencies": { "marked": "18.2.1" }
+}
