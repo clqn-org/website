@@ -12,6 +12,10 @@ npm run build -- ../clqn/docs
 python3 -m http.server --directory dist 8000
 ```
 
+## Contribute
+
+Make layout and download-page changes here. Update product guides in the [clqn repository](https://github.com/clqn-org/clqn/tree/main/docs). Before opening a PR, build the site and check the rendered pages at `http://localhost:8000`, including `/docs/` and `/download.html`.
+
 ## Deploy
 
 Pull requests build the site. Pushes to `main` deploy the build to the existing Vercel project. A daily run pulls the current app guides and deploys if the output differs from production. Use **Actions → Website → Run workflow** to rebuild and deploy on demand.
